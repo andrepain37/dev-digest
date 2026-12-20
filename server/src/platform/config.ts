@@ -81,7 +81,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
           throw new Error('GITLAB_URLS must contain HTTPS GitLab base URLs');
         }
         return url.href.replace(/\/+$/, '');
-      })])].sort((a,b) => b.length - a.length),
+      })])],
     databaseUrl: parsed.DATABASE_URL,
     apiPort: parsed.API_PORT,
     webPort: parsed.WEB_PORT,

@@ -28,3 +28,17 @@ it.each(['../etc', 'a/./b', 'a/..', '%2e%2E/etc', 'a/.%2e/b', 'a\\..\\b'])(
 it('allows dots within a GitLab installation name', () => {
   expect(loadConfig({ GITLAB_URLS: host + '/lab.v2/' }).gitlabUrls).toContain(host + '/lab.v2');
 });
+
+it('matches whole path segments and prefers the deepest installation in either order', () => {
+  const nested = host + '/foo';
+  const project = nested + '/group/sub/repo.git';
+  for (const bases of [[host, nested], [nested, host]]) {
+    expect(parseRepoUrl(project, bases)).toEqual({
+      baseUrl: nested, owner: 'group/sub', name: 'repo',
+    });
+    expect(parseRepoUrl(host + '/foobar/project', bases)).toEqual({
+      baseUrl: host, owner: 'foobar', name: 'project',
+    });
+  }
+  expect(() => parseRepoUrl(host + '/foobar/team/project', [nested])).toThrow();
+});

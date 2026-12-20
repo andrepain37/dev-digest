@@ -19,7 +19,13 @@ export function parseRepoUrl(raw: string, gitlabUrls: string[] = ['https://gitla
   try { url = new URL(raw.replace(/^git@github\.com:/, 'https://github.com/')); }
   catch { throw invalid(); }
   if (url.protocol !== 'https:' || url.username || url.password) throw invalid();
-  const baseUrl = ['https://github.com', ...gitlabUrls].find(base => url.href.startsWith(base + '/'));
+  // An installation may be nested under another trusted base on the same host.
+  let baseUrl: string | undefined;
+  for (const base of ['https://github.com', ...gitlabUrls]) {
+    if (url.href.startsWith(base + '/') && (!baseUrl || base.length > baseUrl.length)) {
+      baseUrl = base;
+    }
+  }
   if (!baseUrl) throw invalid();
   const parts = url.href.slice(baseUrl.length + 1).replace(/\/$/, '').replace(/\.git$/, '').split('/');
   if (baseUrl === 'https://github.com' && (parts.length !== 2 || parts[0]?.startsWith('.'))) throw invalid();

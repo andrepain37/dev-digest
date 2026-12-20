@@ -43,6 +43,13 @@ function coordinates(diff: string, input: CreateReviewCommentInput) {
   throw new Error('The selected line is outside this GitLab diff. Refresh the merge request.');
 }
 
+// A confirmed revision mismatch or incomplete diff must never be hidden by offline fallback.
+export class GitLabDiffError extends Error {}
+
+function incomplete(changes: Change[]) {
+  return changes.some(c => c.too_large || (c.collapsed && !c.diff));
+}
+
 class GitLabError extends Error {
   constructor(readonly status: number) { super(`GitLab API returned HTTP ${status}`); }
 }
@@ -98,12 +105,12 @@ export class GitLabClient implements GitProviderClient {
     const changes = await this.pages<Change>(path + '/diffs');
     const current = await this.json<MergeRequest>(path);
     if (current.sha !== head || current.diff_refs?.head_sha !== head) {
-      throw new Error('GitLab diff has changed or is still preparing. Refresh the merge request.');
+      throw new GitLabDiffError('GitLab diff has changed or is still preparing. Refresh the merge request.');
     }
-    if (changes.some(c => c.too_large || (c.collapsed && !c.diff))) {
-      throw new Error('GitLab omitted part of this diff. Split the merge request before reviewing.');
+    if (incomplete(changes)) {
+      throw new GitLabDiffError('GitLab omitted part of this diff. Split the merge request before reviewing.');
     }
-    if (!changes.some(c => c.diff)) throw new Error('GitLab returned no reviewable text changes.');
+    if (!changes.some(c => c.diff)) throw new GitLabDiffError('GitLab returned no reviewable text changes.');
     return changes.map(c => ({ path: c.new_path, patch: c.diff }));
   }
 
@@ -118,6 +125,7 @@ export class GitLabClient implements GitProviderClient {
     }));
     const issue = m.description?.match(/(?:^|\s)#(\d+)\b/);
     return {
+      patch_head_sha: m.diff_refs?.head_sha === m.sha && !incomplete(changes) ? m.sha : null,
       ...meta(m), body: m.description, files, files_count: files.length,
       additions: files.reduce((total,f) => total + f.additions, 0),
       deletions: files.reduce((total,f) => total + f.deletions, 0),

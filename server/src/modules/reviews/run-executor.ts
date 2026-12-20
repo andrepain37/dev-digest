@@ -94,9 +94,13 @@ export class ReviewRunExecutor {
 
     let diff: UnifiedDiff;
     try {
-      diff = await runLog.step('Loading PR diff', () => loadDiff(this.container, this.repo, workspaceId, pull, repo), {
-        kind: 'tool',
-      });
+      diff = await runLog.step(
+        'Loading PR diff',
+        () => loadDiff(this.container, this.repo, pull, repo, (err) => {
+          logger?.warn({ err, prId: pull.id }, 'GitLab unavailable, checking saved merge request patches');
+        }),
+        { kind: 'tool' },
+      );
     } catch (err) {
       runLog.error(`Failed to load PR diff: ${(err as Error).message}`);
       await failAll(`Failed to load PR diff: ${(err as Error).message}`);

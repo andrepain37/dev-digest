@@ -92,7 +92,7 @@ stay the source of truth — `CLAUDE.md` only points at them. Start at the root
 3. Open **Settings → API Keys** and test a personal access token with `api` scope for each installation. A successful test saves the token locally. `GITLAB_TOKEN` is an optional fallback for GitLab.com only. Keep the API local. Both Git and Node must trust the server certificate.
 4. Paste the HTTPS project URL, for example `https://code.example:8443/gitlab/engineering/backend/api.git`. Nested groups are supported. The switcher includes the GitLab host so identically named projects stay distinct.
 
-The studio syncs the 50 most recently updated merge requests, displays diffs and commits, and supports inline discussions and replies. Reviews check the current MR revision through the GitLab API, so they need connectivity. GitLab may limit large diffs. The reviewer stops when GitLab explicitly flags missing changes. The adapter represents a request for changes as a review note and does not enforce a merge block.
+The studio syncs the 50 most recently updated merge requests, displays diffs and commits, and supports inline discussions and replies. Reviews check the current MR revision through the GitLab API. If the service or token is unavailable, the reviewer can use saved patches for the same known head SHA. After migration 0013, open each MR online once to populate its revision-aware cache. GitLab may limit large diffs. The reviewer stops when GitLab explicitly flags missing changes. The adapter represents a request for changes as a review note and does not enforce a merge block.
 
 ## What you build in the course
 

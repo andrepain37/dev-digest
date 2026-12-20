@@ -206,6 +206,7 @@ export const IssueMeta = z.object({
 export type IssueMeta = z.infer<typeof IssueMeta>;
 
 export const PrDetail = PrMeta.extend({
+  patch_head_sha: z.string().nullish(),
   body: z.string().nullish(),
   files: z.array(PrFile),
   commits: z.array(PrCommit),

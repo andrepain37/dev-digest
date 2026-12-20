@@ -58,10 +58,28 @@ it.skipIf(!await dockerAvailable())('isolates GitHub and two GitLab installation
     const reviews = new ReviewRepository(pg.handle.db);
     const row = await reviews.getRepo(local.id);
     const pull = await reviews.getPull(row!.workspaceId, pr.id);
-    const diff = await loadDiff(app.container, reviews, row!.workspaceId, pull!, row!);
+    const diff = await loadDiff(app.container, reviews, pull!, row!);
     expect(diff.files[0]).toMatchObject({ path: 'a.ts', additions: 1 });
     expect((await app.inject('/repos/' + gh.id + '/pulls')).json()).toEqual([]);
     expect(new Set(requests)).toEqual(new Set(['local:local', 'cloud:cloud']));
+
+    const onUnavailable = vi.fn();
+    const review = (revision = pull!) =>
+      loadDiff(app.container, reviews, revision, row!, onUnavailable);
+    m.sha = 'new-head';
+    await expect(review()).rejects.toThrow(/diff has changed/);
+    expect(onUnavailable).not.toHaveBeenCalled();
+
+    vi.stubGlobal('fetch', async () => { throw new TypeError('network unavailable'); });
+    await expect(review()).resolves.toEqual(diff);
+    expect(onUnavailable).toHaveBeenCalledWith(expect.objectContaining({ message: 'network unavailable' }));
+    await expect(review({ ...pull!, headSha: 'new-head' })).rejects.toThrow('network unavailable');
+
+    vi.stubGlobal('fetch', async () => new Response(null, { status: 503 }));
+    await expect(review()).resolves.toEqual(diff);
+    keys.delete(app.container.gitlabKey(host));
+    await expect(review()).resolves.toEqual(diff);
+    await expect(review({ ...pull!, id: row!.id })).rejects.toThrow(/token/);
   } finally {
     vi.unstubAllGlobals();
     await app.close();

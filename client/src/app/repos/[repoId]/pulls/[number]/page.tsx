@@ -50,11 +50,18 @@ export default function PRDetailPage() {
   const invalidateActiveRuns = () => {
     if (prId) qc.invalidateQueries({ queryKey: ["pr-active-runs", prId] });
   };
-  // When a run settles (done OR failed) refresh the full run history too, so a
-  // just-failed run shows up in "Run history" immediately — no page reload.
-  const invalidateRunHistory = () => {
-    if (prId) qc.invalidateQueries({ queryKey: ["pr-runs", prId] });
-  };
+  // A queued agent can start and finish between polls without an SSE subscription.
+  const previousRuns = React.useRef(activeRuns);
+  React.useEffect(() => {
+    const previous = previousRuns.current;
+    previousRuns.current = activeRuns;
+    if (!prId || !activeRuns || !previous) return;
+    const remaining = new Set(activeRuns.map((run) => run.run_id));
+    if (previous.some((run) => !remaining.has(run.run_id))) {
+      void qc.invalidateQueries({ queryKey: ["pr-runs", prId] });
+      void refetchReviews();
+    }
+  }, [activeRuns, prId, qc, refetchReviews]);
 
   const tab = search.get("tab") ?? "overview";
   const traceRunId = search.get("trace");
@@ -151,11 +158,7 @@ export default function PRDetailPage() {
               if (window.confirm("Delete this run from history? (its logs are removed too)"))
                 deleteRun.mutate(id);
             }}
-            onRunDone={() => {
-              invalidateActiveRuns();
-              invalidateRunHistory();
-              refetchReviews();
-            }}
+            onRunDone={invalidateActiveRuns}
           />
         )}
 

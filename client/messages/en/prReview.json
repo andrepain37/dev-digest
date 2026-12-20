@@ -43,6 +43,8 @@
     "elapsed": "Running · {count, plural, one {# agent} other {# agents}}",
     "trace": "Open trace",
     "cancel": "Cancel",
+    "queuedBadge": "queued",
+    "queued": "Queued · waiting for an available slot",
     "connecting": "Connecting to live log…",
     "reconnecting": "Reconnecting to live log…",
     "waiting": "{elapsed}s of {limit}s",

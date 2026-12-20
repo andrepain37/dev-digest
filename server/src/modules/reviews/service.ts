@@ -63,7 +63,8 @@ export class ReviewService {
 
   /** In-flight runs for a PR (server-side source of truth, survives reload). */
   async activeRuns(workspaceId: string, prId: string) {
-    return this.repo.activeRunsForPull(workspaceId, prId);
+    const runs = await this.repo.activeRunsForPull(workspaceId, prId);
+    return runs.map((run) => ({ ...run, queued: this.executor.isQueued(run.run_id) }));
   }
 
   /** All runs for a PR (any status), newest first — the run history (incl. failures). */

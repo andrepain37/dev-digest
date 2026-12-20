@@ -21,7 +21,10 @@ export function RunStatus({
   onCancel?: (id: string) => void;
 }) {
   const t = useTranslations("prReview.runStatus");
-  const { events, running, offline } = useRunEvents(runs.map((run) => run.run_id), onDone);
+  // Leave browser connections free for polling and cancellation during large batches.
+  const active = runs.filter((run) => !run.queued);
+  const streams = active.slice(0, 4).map((run) => run.run_id);
+  const { events, running, offline } = useRunEvents(streams, onDone);
   const [now, setNow] = React.useState(Date.now);
 
   React.useEffect(() => {
@@ -44,16 +47,17 @@ export function RunStatus({
 
   return (
     <div style={s.wrap}>
-      {runs.map(({ run_id: id }) => {
-        const event = latest.get(id);
+      {runs.map(({ run_id: id, queued }) => {
+        const event = queued ? undefined : latest.get(id);
         const data = event?.data;
         const limit = data && typeof data === "object" && "timeoutMs" in data ? data.timeoutMs : null;
         const elapsed = Math.max(0, Math.floor((now - (event?.timestamp ?? now)) / 1000));
         const disconnected = offline.includes(id);
+        const stage = queued ? t("queued") : disconnected ? t("reconnecting") : event?.msg ?? t("connecting");
         return (
           <div key={id} style={s.row}>
             <strong>{names.get(id)}</strong>
-            <span style={s.stage}>{disconnected ? t("reconnecting") : event?.msg ?? t("connecting")}</span>
+            <span style={s.stage}>{stage}</span>
             {!disconnected && typeof limit === "number" && (
               <span style={s.timer}>{t("waiting", { elapsed, limit: limit / 1000 })}</span>
             )}
@@ -66,7 +70,7 @@ export function RunStatus({
         log={log}
         running={running}
         height={LOG_HEIGHT}
-        elapsedLabel={running ? t("elapsed", { count: runs.length }) : undefined}
+        elapsedLabel={running ? t("elapsed", { count: active.length }) : undefined}
       />
     </div>
   );

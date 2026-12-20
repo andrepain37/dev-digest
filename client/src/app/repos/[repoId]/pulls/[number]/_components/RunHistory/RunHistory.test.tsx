@@ -62,15 +62,26 @@ function run(o: Partial<RunSummary>): RunSummary {
   };
 }
 
-function renderRuns(runs: RunSummary[], findingsByRun?: Map<string, FindingRecord[]>) {
+function renderRuns(runs: RunSummary[], findingsByRun?: Map<string, FindingRecord[]>, queuedRunIds?: Set<string>) {
   return render(
     <NextIntlClientProvider locale="en" messages={{ prReview: messages, runs: runsMessages }}>
-      <RunHistory runs={runs} findingsByRun={findingsByRun} onOpenTrace={() => {}} />
+      <RunHistory runs={runs} queuedRunIds={queuedRunIds} findingsByRun={findingsByRun} onOpenTrace={() => {}} />
     </NextIntlClientProvider>,
   );
 }
 
 describe("RunHistory — outcome badge", () => {
+  it("labels waiting agents separately and preserves settled outcomes", () => {
+    renderRuns([
+      run({ status: "running", run_id: "waiting" }),
+      run({ status: "running", run_id: "active" }),
+      run({ status: "cancelled", run_id: "cancelled" }),
+    ], undefined, new Set(["waiting", "cancelled"]));
+    for (const badge of ["queued", "running", "cancelled"]) {
+      expect(screen.getByText(badge)).toBeInTheDocument();
+    }
+  });
+
   it("a done run WITH blockers reads 'rejected' (never green 'done') + shows the score ring", () => {
     renderRuns([run({ status: "done", findings_count: 5, blockers: 5, score: 0 })]);
     expect(screen.getByText("rejected")).toBeInTheDocument();

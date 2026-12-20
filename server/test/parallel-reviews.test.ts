@@ -31,13 +31,14 @@ function setup() {
   const executor = new ReviewRunExecutor(
     { runBus, llm: async () => ({ completeStructured }) } as never, repo as never, {} as never,
   );
-  const execute = () => executor.executeRuns('workspace', { number: 1 } as never, {} as never,
-    ['slow', 'fast', 'cancel'].map((runId) => ({
+  const execute = (ids = ['slow', 'fast', 'cancel']) => executor.executeRuns(
+    'workspace', { number: 1 } as never, {} as never,
+    ids.map((runId) => ({
       runId,
       agent: { name: runId, model: runId, provider: 'openai', repoIntel: false, systemPrompt: 'Review' } as never,
     })),
   );
-  return { execute, runBus, completeStructured, repo };
+  return { execute, executor, runBus, completeStructured, repo };
 }
 
 it('runs agents concurrently and isolates a stalled provider and user cancellation', async () => {
@@ -74,4 +75,37 @@ it('bounds the shared diff fetch and closes every stream on timeout', async () =
   expect(completeStructured).not.toHaveBeenCalled();
   expect(repo.completeAgentRun).toHaveBeenCalledTimes(3);
   for (const id of ['slow', 'fast', 'cancel']) expect(runBus.isComplete(id)).toBe(true);
+});
+
+it('shares four slots across batches, skips cancelled waiters and advances after failure', async () => {
+  const { execute, executor, runBus, completeStructured, repo } = setup();
+  vi.mocked(loadDiff).mockResolvedValue(await new MockGitClient().diff());
+  let fail!: (error: Error) => void;
+  completeStructured.mockImplementationOnce(() => new Promise<never>((_, reject) => { fail = reject; }));
+
+  const first = execute(['bad', 'two', 'three']);
+  await vi.advanceTimersByTimeAsync(0);
+  const second = execute(['four', 'skip', 'fast']);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(completeStructured).toHaveBeenCalledTimes(4);
+  expect(executor.isQueued('four')).toBe(false);
+  expect(executor.isQueued('skip')).toBe(true);
+  expect(executor.isQueued('fast')).toBe(true);
+
+  runBus.cancel('skip');
+  runBus.complete('skip');
+  fail(new Error('Provider unavailable'));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(repo.completeAgentRun).toHaveBeenCalledWith('bad', expect.objectContaining({
+    status: 'failed', error: 'Provider unavailable',
+  }));
+  expect(completeStructured.mock.calls.map(([req]) => req.model)).toEqual(['bad', 'two', 'three', 'four', 'fast']);
+  expect(executor.isQueued('fast')).toBe(false);
+  expect(repo.completeAgentRun).toHaveBeenCalledWith('fast', expect.objectContaining({ status: 'done' }));
+  expect(runBus.isComplete('two')).toBe(false);
+
+  await vi.advanceTimersByTimeAsync(180000);
+  await expect(Promise.all([first, second])).resolves.toEqual([undefined, undefined]);
+  expect(repo.insertReview).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
 });

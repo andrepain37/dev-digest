@@ -17,6 +17,7 @@ import type {
 
 // ---- Active (in-flight) runs — server-side source of truth ----
 export interface ActiveRun {
+  queued?: boolean;
   run_id: string;
   agent_id: string | null;
   agent_name: string | null;
@@ -174,9 +175,9 @@ export function useRunEvents(runIds: string[], onDone?: () => void) {
   const key = runIds.join(",");
 
   React.useEffect(() => {
-    if (runIds.length === 0) return;
     setEvents([]);
     setOffline([]);
+    if (runIds.length === 0) return;
     setRunning(true);
     const sources: EventSource[] = [];
     let open = runIds.length;

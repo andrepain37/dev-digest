@@ -128,6 +128,7 @@ export function FindingsTab({
           </SectionLabel>
           <RunHistory
             runs={prRuns ?? []}
+            queuedRunIds={new Set(activeRuns.filter((run) => run.queued).map((run) => run.run_id))}
             commits={prCommits}
             findingsByRun={findingsByRun}
             repoFullName={repoFullName}

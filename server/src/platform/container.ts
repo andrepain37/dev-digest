@@ -156,17 +156,23 @@ export class Container {
     return this.config.gitlabUrls ?? ['https://gitlab.com'];
   }
 
-  gitlabKey(url: string) {
+  private resolveGitlabInstance(input: string) {
+    const url = input.replace(/\/+$/, '');
     if (!this.gitlabUrls.includes(url)) throw new ConfigError('GitLab instance is not in GITLAB_URLS');
-    return url === 'https://gitlab.com' ? 'GITLAB_TOKEN' : 'GITLAB_TOKEN_' + Buffer.from(url).toString('hex');
+    const key = url === 'https://gitlab.com' ? 'GITLAB_TOKEN' : 'GITLAB_TOKEN_' + Buffer.from(url).toString('hex');
+    return { url, key };
+  }
+
+  gitlabKey(url: string) {
+    return this.resolveGitlabInstance(url).key;
   }
 
   gitlabToken(url: string) {
     return this.secrets.get(this.gitlabKey(url));
   }
 
-  async gitlab(url: string, supplied?: string) {
-    const key = this.gitlabKey(url);
+  async gitlab(input: string, supplied?: string) {
+    const { url, key } = this.resolveGitlabInstance(input);
     const token = supplied ?? await this.secrets.get(key);
     if (!token) throw new ConfigError('Configure a GitLab token in Settings for ' + url);
     return new GitLabClient(url, token);

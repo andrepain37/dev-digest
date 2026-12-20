@@ -30,7 +30,10 @@ it.skipIf(!await dockerAvailable())('isolates GitHub and two GitLab installation
     const token = new Headers(init.headers).get('PRIVATE-TOKEN');
     const expected = url.startsWith(host + '/api/v4/') ? 'local' : 'cloud';
     requests.push(token + ':' + expected);
-    if (url.endsWith('/user')) return Response.json({ username: 'pat' });
+    if (url.endsWith('/user')) {
+      expect(url).toBe(host + '/api/v4/user');
+      return Response.json({ username: 'pat' });
+    }
     if (url.includes('/diffs?')) return Response.json([{ new_path: 'a.ts', old_path: 'a.ts', diff: '@@ -0,0 +1 @@\n+hi' }]);
     if (url.includes('/commits?')) return Response.json([]);
     if (url.includes('/merge_requests?')) return Response.json([m]);
@@ -42,7 +45,12 @@ it.skipIf(!await dockerAvailable())('isolates GitHub and two GitLab installation
       payload: { provider: 'gitlab', key: 'local', instance } });
     expect((await test('https://unknown.example')).json().ok).toBe(false);
     expect(requests).toHaveLength(0);
+    expect((await test(host + '///')).json().ok).toBe(true);
+    expect(await app.container.gitlabToken(host)).toBe('local');
+    expect(await app.container.gitlabToken(host + '/')).toBe('local');
+    expect(app.container.gitlabKey('https://gitlab.com/')).toBe('GITLAB_TOKEN');
     expect((await test(host)).json().ok).toBe(true);
+    expect(keys.size).toBe(2);
     const add = (base: string) => app.inject({ method: 'POST', url: '/repos', payload: { url: base + '/team/demo.git' } });
     const gh = (await add('https://github.com')).json();
     const cloud = (await add('https://gitlab.com')).json();

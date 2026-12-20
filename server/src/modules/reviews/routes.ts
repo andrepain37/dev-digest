@@ -83,6 +83,7 @@ export default async function reviewsRoutes(appBase: FastifyInstance) {
               data: JSON.stringify(e),
             };
           }
+          yield { event: 'done', data: runId };
         } finally {
           unsubscribe();
           offDone();

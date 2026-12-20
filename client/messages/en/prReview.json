@@ -40,7 +40,12 @@
     "mergedTooltip": "This PR is already merged; running a review won’t affect the merged code."
   },
   "runStatus": {
-    "elapsed": "Running · {count} agent(s)",
+    "elapsed": "Running · {count, plural, one {# agent} other {# agents}}",
+    "trace": "Open trace",
+    "cancel": "Cancel",
+    "connecting": "Connecting to live log…",
+    "reconnecting": "Reconnecting to live log…",
+    "waiting": "{elapsed}s of {limit}s",
     "approved": "approved",
     "reviewed": "reviewed",
     "rejected": "rejected",

@@ -21,6 +21,7 @@ export type RunLogLine = z.infer<typeof RunLogLine>;
 export const RunEvent = z.object({
   runId: z.string(),
   seq: z.number().int(),
+  timestamp: z.number().optional(),
   kind: RunEventKind,
   msg: z.string(),
   t: z.string(),

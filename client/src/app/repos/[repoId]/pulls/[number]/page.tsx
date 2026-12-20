@@ -45,8 +45,7 @@ export default function PRDetailPage() {
   const { data: activeRuns } = usePrActiveRuns(prId);
   const { data: prRuns } = usePrRuns(prId);
   const deleteRun = useDeleteRun(prId);
-  const liveRunIds = (activeRuns ?? []).map((r) => r.run_id);
-  const reviewRunning = liveRunIds.length > 0;
+
   const cancel = useCancelRun();
   const invalidateActiveRuns = () => {
     if (prId) qc.invalidateQueries({ queryKey: ["pr-active-runs", prId] });
@@ -139,8 +138,7 @@ export default function PRDetailPage() {
         {tab === "findings" && (
           <FindingsTab
             prId={prId}
-            liveRunIds={liveRunIds}
-            reviewRunning={reviewRunning}
+            activeRuns={activeRuns ?? []}
             lethalTrifecta={lethalTrifecta}
             runs={runs}
             prRuns={prRuns}

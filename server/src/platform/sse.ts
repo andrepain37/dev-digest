@@ -21,17 +21,24 @@ export class RunBus {
   private buffers = new Map<string, RunEvent[]>();
   private seq = new Map<string, number>();
   private completed = new Set<string>();
-  private cancelled = new Set<string>();
+  private controllers = new Map<string, AbortController>();
 
-  /** Request cancellation of an in-flight run. The runner checks `isCancelled`
-   *  at its next checkpoint (between map-reduce files) and stops. */
-  cancel(runId: string): void {
-    this.cancelled.add(runId);
+  private controllerFor(runId: string): AbortController {
+    let controller = this.controllers.get(runId);
+    if (!controller) {
+      controller = new AbortController();
+      this.controllers.set(runId, controller);
+    }
+    return controller;
   }
 
-  /** Whether cancellation has been requested for a run. */
-  isCancelled(runId: string): boolean {
-    return this.cancelled.has(runId);
+  signal(runId: string): AbortSignal {
+    // A user can cancel while the shared diff is still loading.
+    return this.completed.has(runId) ? AbortSignal.abort() : this.controllerFor(runId).signal;
+  }
+
+  cancel(runId: string): void {
+    if (!this.completed.has(runId)) this.controllerFor(runId).abort();
   }
 
   private emitterFor(runId: string): EventEmitter {
@@ -53,7 +60,7 @@ export class RunBus {
     const e = this.emitterFor(runId);
     const next = (this.seq.get(runId) ?? 0) + 1;
     this.seq.set(runId, next);
-    const event: RunEvent = { runId, seq: next, kind, msg, t: clockTime(), data };
+    const event: RunEvent = { runId, seq: next, kind, msg, t: clockTime(), timestamp: Date.now(), data };
     this.buffers.get(runId)!.push(event);
     e.emit('event', event);
     return event;
@@ -76,7 +83,7 @@ export class RunBus {
   complete(runId: string): void {
     const e = this.emitters.get(runId);
     this.completed.add(runId);
-    this.cancelled.delete(runId);
+    this.controllers.delete(runId);
     e?.emit('done');
     // Keep the buffer briefly available for late subscribers; clear emitter.
     this.emitters.delete(runId);

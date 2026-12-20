@@ -113,7 +113,7 @@ export class AnthropicProvider implements LLMProvider {
               },
             ],
             tool_choice: { type: 'tool', name: toolName },
-          }),
+          }, { signal: req.signal }),
           req.timeoutMs ?? DEFAULT_TIMEOUT,
         ),
       );

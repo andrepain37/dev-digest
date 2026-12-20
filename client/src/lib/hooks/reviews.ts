@@ -165,7 +165,10 @@ export function useFindingAction() {
  * `running` flag (true until the stream closes). Live status for the
  * RunReviewDropdown / Live Log. Multiple runIds are subscribed in parallel.
  */
-export function useRunEvents(runIds: string[]) {
+export function useRunEvents(runIds: string[], onDone?: () => void) {
+  const callback = React.useRef(onDone);
+  React.useEffect(() => { callback.current = onDone; }, [onDone]);
+  const [offline, setOffline] = React.useState<string[]>([]);
   const [events, setEvents] = React.useState<RunEvent[]>([]);
   const [running, setRunning] = React.useState(false);
   const key = runIds.join(",");
@@ -173,15 +176,21 @@ export function useRunEvents(runIds: string[]) {
   React.useEffect(() => {
     if (runIds.length === 0) return;
     setEvents([]);
+    setOffline([]);
     setRunning(true);
     const sources: EventSource[] = [];
     let open = runIds.length;
 
     for (const runId of runIds) {
       const es = new EventSource(`${API_BASE}/runs/${runId}/events`);
+      let lastSeq = 0;
+      es.onopen = () => setOffline((ids) => ids.filter((id) => id !== runId));
       const onMsg = (ev: MessageEvent) => {
         try {
           const parsed = JSON.parse(ev.data) as RunEvent;
+          // Reconnects replay the buffer from the beginning.
+          if (parsed.seq <= lastSeq) return;
+          lastSeq = parsed.seq;
           setEvents((prev) => [...prev, parsed]);
           // Runtime agent failures arrive as SSE `error` events (not as a
           // mutation/query error), so the global error toast never sees them —
@@ -197,11 +206,17 @@ export function useRunEvents(runIds: string[]) {
       for (const kind of ["info", "tool", "result", "error"]) {
         es.addEventListener(kind, onMsg as EventListener);
       }
-      es.onerror = () => {
+      es.onerror = (event) => {
+        // Named SSE "error" messages are agent failures, not transport errors.
+        if (event instanceof MessageEvent) return;
+        setOffline((ids) => ids.includes(runId) ? ids : [...ids, runId]);
+      };
+      es.addEventListener("done", () => {
         es.close();
         open -= 1;
         if (open <= 0) setRunning(false);
-      };
+        callback.current?.();
+      });
       sources.push(es);
     }
 
@@ -212,5 +227,5 @@ export function useRunEvents(runIds: string[]) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 
-  return { events, running };
+  return { events, running, offline };
 }

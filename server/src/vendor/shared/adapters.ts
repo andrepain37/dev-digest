@@ -53,6 +53,7 @@ export interface CompletionResult {
  * tool / json_schema. `maxRetries` controls reprompt-on-error.
  */
 export interface StructuredRequest<T> {
+  signal?: AbortSignal;
   model: string;
   schema: z.ZodType<T>;
   schemaName: string;

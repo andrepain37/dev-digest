@@ -17,3 +17,14 @@ it('matches the configured installation prefix and isolates clone paths', () => 
   const paths = [host,'https://github.com','https://gitlab.com'].map(baseUrl => git.clonePathFor({ ...repo, baseUrl }));
   expect(new Set(paths).size).toBe(3);
 });
+
+it.each(['../etc', 'a/./b', 'a/..', '%2e%2E/etc', 'a/.%2e/b', 'a\\..\\b'])(
+  'rejects GitLab base path %s before URL normalization',
+  path => {
+    expect(() => loadConfig({ GITLAB_URLS: host + '/' + path })).toThrow(/GITLAB_URLS/);
+  },
+);
+
+it('allows dots within a GitLab installation name', () => {
+  expect(loadConfig({ GITLAB_URLS: host + '/lab.v2/' }).gitlabUrls).toContain(host + '/lab.v2');
+});

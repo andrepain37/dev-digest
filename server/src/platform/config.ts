@@ -71,6 +71,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   return {
     gitlabUrls: [...new Set(['https://gitlab.com', ...(parsed.GITLAB_URLS ?? '').split(',')
       .map(s => s.trim().replace(/\/+$/, '')).filter(Boolean).map(value => {
+        // URL resolves literal and encoded dot segments before exposing pathname.
+        if (/[\s\\%?#]/.test(value) || /\/\.{1,2}(?:\/|$)/.test(value)) {
+          throw new Error('GITLAB_URLS must contain plain HTTPS paths without dot segments');
+        }
         const url = new URL(value);
         if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash ||
             url.hostname === 'github.com' || !/^[/a-zA-Z0-9_.-]+$/.test(url.pathname)) {

@@ -11,7 +11,8 @@ import { taskLine } from './helpers.js';
 import { loadDiff } from './diff-loader.js';
 import { withDeadline } from './deadline.js';
 
-const MODEL_TIMEOUT_MS = 180_000;
+const FIRST_OUTPUT_MS = 90_000;
+const LONG_GENERATION_MS = 180_000;
 const PREPARATION_TIMEOUT_MS = 90_000;
 
 export class RunCancelledError extends Error {
@@ -204,14 +205,30 @@ export class ReviewRunExecutor {
       // The pure review pipeline lives in @devdigest/reviewer-core (shared with
       // the CI runner). The service owns only I/O: repo-intel context resolution
       // above, and persistence + observability below.
+      let target = `${agent.provider}/${agent.model}`;
       const outcome = await reviewPullRequest({
         systemPrompt: agent.systemPrompt,
         model: agent.model,
         diff,
         llm: {
           completeStructured: (req) => withDeadline(
-            `${agent.provider}/${agent.model}`, MODEL_TIMEOUT_MS,
-            (requestSignal) => llm.completeStructured({ ...req, signal: requestSignal }),
+            `Waiting for first output from ${agent.provider}/${agent.model}`, FIRST_OUTPUT_MS,
+            (requestSignal, setWaiting) => {
+              runLog.info(`Waiting for first output from ${target}`, { timeoutMs: FIRST_OUTPUT_MS });
+              return llm.completeStructured({
+                ...req,
+                signal: requestSignal,
+                onProgress: (phase) => {
+                  if (requestSignal.aborted) return;
+                  setWaiting(phase === 'retry');
+                  if (phase === 'retry') {
+                    runLog.info(`Retrying structured output from ${target}`, { timeoutMs: FIRST_OUTPUT_MS });
+                  } else {
+                    runLog.info(`Generating response · ${target}`, { warnAfterMs: LONG_GENERATION_MS });
+                  }
+                },
+              });
+            },
             signal,
           ),
         },
@@ -232,7 +249,7 @@ export class ReviewRunExecutor {
           runLog.event(e.kind, e.msg, e.data);
           const data = e.data;
           if (e.kind === 'tool' && data && typeof data === 'object' && 'file' in data) {
-            runLog.info(`Waiting for ${agent.provider}/${agent.model} · ${data.file}`, { timeoutMs: MODEL_TIMEOUT_MS });
+            target = `${agent.provider}/${agent.model} · ${data.file}`;
           }
         },
         checkCancelled: () => {

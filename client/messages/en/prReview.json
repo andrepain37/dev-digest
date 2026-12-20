@@ -47,6 +47,8 @@
     "queued": "Queued · waiting for an available slot",
     "connecting": "Connecting to live log…",
     "reconnecting": "Reconnecting to live log…",
+    "generationTime": "Generating for {duration}",
+    "longGeneration": "Taking longer than usual",
     "waiting": "{elapsed}s of {limit}s",
     "approved": "approved",
     "reviewed": "reviewed",

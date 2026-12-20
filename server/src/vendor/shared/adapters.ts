@@ -53,6 +53,8 @@ export interface CompletionResult {
  * tool / json_schema. `maxRetries` controls reprompt-on-error.
  */
 export interface StructuredRequest<T> {
+  /** Signal first observable model output per attempt, never keepalives or token counts. */
+  onProgress?: (phase: 'output' | 'retry') => void;
   signal?: AbortSignal;
   model: string;
   schema: z.ZodType<T>;

@@ -1,3 +1,4 @@
+import { collectChatStream } from './chat-stream.js';
 import OpenAI from 'openai';
 import type {
   LLMProvider,
@@ -66,7 +67,8 @@ export class OpenRouterProvider implements LLMProvider {
     let lastRaw = '';
 
     for (let attempt = 1; attempt <= maxRetries + 1; attempt++) {
-      const res = await this.client.chat.completions.create({
+      if (attempt > 1) req.onProgress?.('retry');
+      const params: OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming = {
         model: req.model,
         messages,
         temperature: req.temperature ?? 0,
@@ -81,7 +83,16 @@ export class OpenRouterProvider implements LLMProvider {
         // OpenRouter usage accounting — ask it to return the REAL generation
         // cost (USD) in `usage.cost`, instead of estimating from a price book.
         ...(this.id === 'openrouter' ? { usage: { include: true } } : {}),
-      }, { signal: req.signal });
+      };
+      const res = req.onProgress
+        ? await collectChatStream(
+            await this.client.chat.completions.create(
+              { ...params, stream: true, stream_options: { include_usage: true } },
+              { signal: req.signal },
+            ),
+            () => req.onProgress?.('output'),
+          )
+        : await this.client.chat.completions.create(params, { signal: req.signal });
 
       // OpenRouter can return HTTP 200 with no `choices` (an upstream provider
       // error / moderation / free-tier limit in the body) — surface it.

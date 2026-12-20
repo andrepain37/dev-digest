@@ -51,7 +51,10 @@ export function RunStatus({
         const event = queued ? undefined : latest.get(id);
         const data = event?.data;
         const limit = data && typeof data === "object" && "timeoutMs" in data ? data.timeoutMs : null;
+        const warning = data && typeof data === "object" && "warnAfterMs" in data ? data.warnAfterMs : null;
         const elapsed = Math.max(0, Math.floor((now - (event?.timestamp ?? now)) / 1000));
+        const long = typeof warning === "number" && elapsed * 1000 >= warning;
+        const duration = `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, "0")}`;
         const disconnected = offline.includes(id);
         const stage = queued ? t("queued") : disconnected ? t("reconnecting") : event?.msg ?? t("connecting");
         return (
@@ -60,6 +63,12 @@ export function RunStatus({
             <span style={s.stage}>{stage}</span>
             {!disconnected && typeof limit === "number" && (
               <span style={s.timer}>{t("waiting", { elapsed, limit: limit / 1000 })}</span>
+            )}
+            {!disconnected && typeof warning === "number" && (
+              <span style={long ? { ...s.timer, color: "var(--warn)" } : s.timer}>
+                {long && <strong role="status">{t("longGeneration")} · </strong>}
+                {t("generationTime", { duration })}
+              </span>
             )}
             {onTrace && <Button kind="ghost" size="sm" icon="FileText" onClick={() => onTrace(id)}>{t("trace")}</Button>}
             {onCancel && <Button kind="danger" size="sm" icon="X" onClick={() => onCancel(id)}>{t("cancel")}</Button>}

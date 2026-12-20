@@ -49,7 +49,7 @@ it('runs agents concurrently and isolates a stalled provider and user cancellati
   expect(loadDiff).toHaveBeenCalledOnce();
   expect(completeStructured).toHaveBeenCalledTimes(3);
   expect(repo.completeAgentRun).toHaveBeenCalledWith('fast', expect.objectContaining({ status: 'done' }));
-  expect(runBus.buffer('slow').at(-1)?.data).toMatchObject({ timeoutMs: 180000 });
+  expect(runBus.buffer('slow').at(-1)?.data).toMatchObject({ timeoutMs: 90000 });
   runBus.cancel('cancel');
   runBus.complete('cancel');
   await vi.advanceTimersByTimeAsync(0);
@@ -60,7 +60,7 @@ it('runs agents concurrently and isolates a stalled provider and user cancellati
   await done;
   expect(completeStructured.mock.calls[0][0].signal?.aborted).toBe(true);
   expect(repo.completeAgentRun).toHaveBeenCalledWith('slow', expect.objectContaining({
-    status: 'failed', error: expect.stringContaining('timed out after 180s'),
+    status: 'failed', error: expect.stringContaining('timed out after 90s'),
   }));
   expect(repo.insertReview).toHaveBeenCalledOnce();
   expect(vi.getTimerCount()).toBe(0);
@@ -108,4 +108,45 @@ it('shares four slots across batches, skips cancelled waiters and advances after
   await expect(Promise.all([first, second])).resolves.toEqual([undefined, undefined]);
   expect(repo.insertReview).toHaveBeenCalledOnce();
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it('allows long generation, keeps cancellation live and re-arms the first-output timer for retries', async () => {
+  const { execute, runBus, completeStructured, repo } = setup();
+  vi.mocked(loadDiff).mockResolvedValue(await new MockGitClient().diff());
+  const done = execute(['long', 'retry', 'silent']);
+  await vi.advanceTimersByTimeAsync(89000);
+  const [[long], [retry], [silent]] = completeStructured.mock.calls;
+  long.onProgress?.('output');
+  retry.onProgress?.('output');
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(silent.signal?.aborted).toBe(true);
+  await vi.advanceTimersByTimeAsync(181000);
+  expect(long.signal?.aborted).toBe(false);
+  expect(runBus.buffer('long').at(-1)?.data).toMatchObject({ warnAfterMs: 180000 });
+  runBus.cancel('long');
+  retry.onProgress?.('retry');
+  await vi.advanceTimersByTimeAsync(90000);
+  await done;
+  expect(repo.completeAgentRun).toHaveBeenCalledWith('long', expect.objectContaining({ status: 'cancelled' }));
+  expect(retry.signal?.aborted).toBe(true);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('persists a valid response arriving more than three minutes after first output', async () => {
+  const { execute, completeStructured, repo } = setup();
+  vi.mocked(loadDiff).mockResolvedValue(await new MockGitClient().diff());
+  const mock = new MockLLMProvider('openai', {
+    structured: { verdict: 'approve', summary: 'Finished.', score: 100, findings: [] },
+  });
+  completeStructured.mockImplementationOnce(async (req) => {
+    await new Promise((resolve) => setTimeout(resolve, 50000));
+    req.onProgress?.('output');
+    await new Promise((resolve) => setTimeout(resolve, 210000));
+    return mock.completeStructured(req);
+  });
+  const done = execute(['late']);
+  await vi.advanceTimersByTimeAsync(260000);
+  await done;
+  expect(repo.completeAgentRun).toHaveBeenCalledWith('late', expect.objectContaining({ status: 'done' }));
+  expect(repo.insertReview).toHaveBeenCalledOnce();
 });

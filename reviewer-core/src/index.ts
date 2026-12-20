@@ -57,4 +57,5 @@ export {
 
 // The single OpenAI-compatible structured provider (OpenRouter), shared by the
 // CI runner and the server's openrouter path. Owns session grouping + guards.
+export { collectChatStream } from './llm/chat-stream.js';
 export { OpenRouterProvider, type OpenRouterProviderOptions } from './llm/openrouter.js';

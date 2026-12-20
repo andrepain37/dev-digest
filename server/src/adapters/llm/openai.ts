@@ -1,3 +1,4 @@
+import { collectChatStream } from '@devdigest/reviewer-core';
 import OpenAI from 'openai';
 import type {
   LLMProvider,
@@ -94,20 +95,28 @@ export class OpenAIProvider implements LLMProvider {
     let lastRaw = '';
 
     for (let attempt = 1; attempt <= maxRetries + 1; attempt++) {
-      const res = await withRetry(() =>
-        withTimeout(
-          this.client.chat.completions.create({
-            model: req.model,
-            messages,
-            ...tuningParams(req.model, req.temperature, req.maxTokens),
-            response_format: {
-              type: 'json_schema',
-              json_schema: { name: req.schemaName, schema: jsonSchema.schema, strict: true },
-            },
-          }),
-          req.timeoutMs ?? DEFAULT_TIMEOUT,
-        ),
-      );
+      if (attempt > 1) req.onProgress?.('retry');
+      const params: OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming = {
+        model: req.model,
+        messages,
+        ...tuningParams(req.model, req.temperature, req.maxTokens),
+        response_format: {
+          type: 'json_schema',
+          json_schema: { name: req.schemaName, schema: jsonSchema.schema, strict: true },
+        },
+      };
+      const res = req.onProgress
+        ? await collectChatStream(
+            await this.client.chat.completions.create(
+              { ...params, stream: true, stream_options: { include_usage: true } },
+              { signal: req.signal },
+            ),
+            () => req.onProgress?.('output'),
+          )
+        : await withRetry(() => withTimeout(
+            this.client.chat.completions.create(params, { signal: req.signal }),
+            req.timeoutMs ?? DEFAULT_TIMEOUT,
+          ));
       lastRaw = res.choices?.[0]?.message?.content ?? '';
       tokensIn += res.usage?.prompt_tokens ?? 0;
       tokensOut += res.usage?.completion_tokens ?? 0;

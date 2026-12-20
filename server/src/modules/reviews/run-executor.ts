@@ -1,3 +1,4 @@
+import PQueue from 'p-queue';
 import type { Container } from '../../platform/container.js';
 import type { Provider, Review, RunTrace, UnifiedDiff } from '@devdigest/shared';
 import { reviewPullRequest, countBlockers, severityCounts } from '@devdigest/reviewer-core';
@@ -8,8 +9,12 @@ import type { ReviewRepository, FindingRow, PullRow, ReviewRow } from './reposit
 import { REVIEW_STRATEGY } from './constants.js';
 import { taskLine } from './helpers.js';
 import { loadDiff } from './diff-loader.js';
+import { withDeadline } from './deadline.js';
 
-/** Thrown by a run when the user cancels it mid-flight (between map files). */
+const FIRST_OUTPUT_MS = 90_000;
+const LONG_GENERATION_MS = 180_000;
+const PREPARATION_TIMEOUT_MS = 90_000;
+
 export class RunCancelledError extends Error {
   constructor() {
     super('Run cancelled');
@@ -41,6 +46,14 @@ export type RunOutcome = {
  * review. Per-agent failures are isolated.
  */
 export class ReviewRunExecutor {
+  // Shared by all review requests handled by this server, not one queue per PR.
+  private readonly queue = new PQueue({ concurrency: 4 });
+  private readonly waiting = new Set<string>();
+
+  isQueued(runId: string): boolean {
+    return this.waiting.has(runId);
+  }
+
   constructor(
     private container: Container,
     private repo: ReviewRepository,
@@ -96,9 +109,10 @@ export class ReviewRunExecutor {
     try {
       diff = await runLog.step(
         'Loading PR diff',
-        () => loadDiff(this.container, this.repo, pull, repo, (err) => {
-          logger?.warn({ err, prId: pull.id }, 'GitLab unavailable, checking saved merge request patches');
-        }),
+        () => withDeadline('Loading PR diff', PREPARATION_TIMEOUT_MS, () =>
+          loadDiff(this.container, this.repo, pull, repo, (err) => {
+            logger?.warn({ err, prId: pull.id }, 'GitLab unavailable, checking saved merge request patches');
+          })),
         { kind: 'tool' },
       );
     } catch (err) {
@@ -106,36 +120,45 @@ export class ReviewRunExecutor {
       await failAll(`Failed to load PR diff: ${(err as Error).message}`);
       return;
     }
-    runLog.info(`Diff ready — ${diff.files.length} changed file(s); starting ${jobs.length} agent run(s)`);
+    runLog.info(`Diff ready — ${diff.files.length} changed file(s); scheduling ${jobs.length} agent run(s)`);
 
-    for (const { agent, runId } of jobs) {
-      const agentStart = Date.now();
-      logger?.info(
-        { runId, agent: agent.name, provider: agent.provider, model: agent.model, prId: pull.id },
-        `review: agent "${agent.name}" started (${agent.provider}/${agent.model})`,
-      );
-      try {
-        const outcome = await this.runOneAgent(workspaceId, pull, repo, diff, agent, runId, runLog);
-        logger?.info(
-          {
-            runId,
-            agent: agent.name,
-            findings: outcome.findings.length,
-            grounding: outcome.grounding,
-            durationMs: Date.now() - agentStart,
-          },
-          `review: agent "${agent.name}" done — ${outcome.findings.length} finding(s)`,
-        );
-      } catch (err) {
-        // runOneAgent already persisted the failure/cancel (status + error +
-        // trace) and completed the bus; here we only log at the run level.
-        const cancelled = err instanceof RunCancelledError;
-        logger?.[cancelled ? 'info' : 'error'](
-          { runId, agent: agent.name, err: (err as Error).message, durationMs: Date.now() - agentStart },
-          `review: agent "${agent.name}" ${cancelled ? 'cancelled' : 'failed'}`,
-        );
+    await Promise.all(jobs.map(({ agent, runId }) => {
+      if (this.queue.pending >= this.queue.concurrency) {
+        this.waiting.add(runId);
+        runLog.forRun(runId).info('Queued — waiting for an available reviewer slot');
       }
-    }
+      return this.queue.add(async () => {
+        this.waiting.delete(runId);
+        // Cancellation already settled the DB row and SSE stream while we waited.
+        if (this.container.runBus.isComplete(runId)) return;
+        const agentStart = Date.now();
+        logger?.info(
+          { runId, agent: agent.name, provider: agent.provider, model: agent.model, prId: pull.id },
+          `review: agent "${agent.name}" started (${agent.provider}/${agent.model})`,
+        );
+        try {
+          const outcome = await this.runOneAgent(workspaceId, pull, repo, diff, agent, runId, runLog);
+          logger?.info(
+            {
+              runId,
+              agent: agent.name,
+              findings: outcome.findings.length,
+              grounding: outcome.grounding,
+              durationMs: Date.now() - agentStart,
+            },
+            `review: agent "${agent.name}" done — ${outcome.findings.length} finding(s)`,
+          );
+        } catch (err) {
+          // runOneAgent already persisted the failure/cancel (status + error +
+          // trace) and completed the bus; here we only log at the run level.
+          const cancelled = err instanceof RunCancelledError;
+          logger?.[cancelled ? 'info' : 'error'](
+            { runId, agent: agent.name, err: (err as Error).message, durationMs: Date.now() - agentStart },
+            `review: agent "${agent.name}" ${cancelled ? 'cancelled' : 'failed'}`,
+          );
+        }
+      });
+    }));
   }
 
   /** Execute a single agent's review against a PR, streaming progress. */
@@ -154,36 +177,27 @@ export class ReviewRunExecutor {
     // (built from the buffer) includes them too.
     const runLog = parentLog.forRun(runId, { agent: agent.name });
 
+    const signal = this.container.runBus.signal(runId);
     runLog.info(`Starting review with agent "${agent.name}" (${agent.provider}/${agent.model})`);
 
     try {
-      // Resolve the agent's LLM provider. (container.llm throws if the provider
-      // key is missing — caught below and persisted as a failed run.)
-      const llm = await runLog.step(
-        `Resolving ${agent.provider} provider`,
-        () => this.container.llm(agent.provider as Provider),
-        { kind: 'tool' },
+      const { llm, callersDigest, repoMap, rankNote } = await withDeadline(
+        'Preparing review', PREPARATION_TIMEOUT_MS, async () => {
+          const llm = await runLog.step(
+            `Resolving ${agent.provider} provider`,
+            () => this.container.llm(agent.provider as Provider),
+            { kind: 'tool' },
+          );
+          if (agent.repoIntel === false) {
+            runLog.info('Repo intel disabled for this agent — skipping context enrichment');
+            return { llm, rankNote: '', callersDigest: undefined, repoMap: undefined };
+          }
+          const callersDigest = await this.buildCallersDigest(pull.repoId, diff, runLog);
+          const repoMap = await this.buildRepoMapDigest(pull.repoId, runLog);
+          const rankNote = await this.buildRankNote(pull.repoId, diff, runLog);
+          return { llm, callersDigest, repoMap, rankNote };
+        }, signal,
       );
-
-      // Per-agent repo-intel toggle (Agent editor). When an agent opts out we
-      // skip all enrichment entirely so its prompt is identical to the
-      // repo-intel-off baseline — independent of the global REPO_INTEL_ENABLED
-      // flag, which still gates the facade internally.
-      const repoIntelOn = agent.repoIntel !== false;
-      if (!repoIntelOn) runLog.info('Repo intel disabled for this agent — skipping context enrichment');
-
-      // T1.3 — callers-in-prompt. Best-effort: when repo-intel is off the facade
-      // returns []; we omit the section and behavior is identical to the
-      // pre-T1.3 prompt (acceptance #10).
-      const callersDigest = repoIntelOn
-        ? await this.buildCallersDigest(pull.repoId, diff, runLog)
-        : undefined;
-
-      // T3 — repo skeleton + "changed files are top-5%" framing. Both best-
-      // effort: when repo-intel is off / unindexed the facade degrades and the
-      // prompt is identical to the pre-T3 shape.
-      const repoMap = repoIntelOn ? await this.buildRepoMapDigest(pull.repoId, runLog) : undefined;
-      const rankNote = repoIntelOn ? await this.buildRankNote(pull.repoId, diff, runLog) : '';
 
       const task = taskLine(pull) + rankNote;
 
@@ -191,11 +205,33 @@ export class ReviewRunExecutor {
       // The pure review pipeline lives in @devdigest/reviewer-core (shared with
       // the CI runner). The service owns only I/O: repo-intel context resolution
       // above, and persistence + observability below.
+      let target = `${agent.provider}/${agent.model}`;
       const outcome = await reviewPullRequest({
         systemPrompt: agent.systemPrompt,
         model: agent.model,
         diff,
-        llm,
+        llm: {
+          completeStructured: (req) => withDeadline(
+            `Waiting for first output from ${agent.provider}/${agent.model}`, FIRST_OUTPUT_MS,
+            (requestSignal, setWaiting) => {
+              runLog.info(`Waiting for first output from ${target}`, { timeoutMs: FIRST_OUTPUT_MS });
+              return llm.completeStructured({
+                ...req,
+                signal: requestSignal,
+                onProgress: (phase) => {
+                  if (requestSignal.aborted) return;
+                  setWaiting(phase === 'retry');
+                  if (phase === 'retry') {
+                    runLog.info(`Retrying structured output from ${target}`, { timeoutMs: FIRST_OUTPUT_MS });
+                  } else {
+                    runLog.info(`Generating response · ${target}`, { warnAfterMs: LONG_GENERATION_MS });
+                  }
+                },
+              });
+            },
+            signal,
+          ),
+        },
         // Per-agent review strategy (configured in the Agent editor); falls back
         // to the studio default. single-pass = whole diff in one call.
         strategy: agent.strategy ?? REVIEW_STRATEGY,
@@ -209,11 +245,18 @@ export class ReviewRunExecutor {
         ...(pull.body ? { prDescription: pull.body } : {}),
         task,
         sessionId: `${repo.owner}/${repo.name}#${pull.number}:${agent.name}`,
-        onEvent: (e) => runLog.event(e.kind, e.msg, e.data),
+        onEvent: (e) => {
+          runLog.event(e.kind, e.msg, e.data);
+          const data = e.data;
+          if (e.kind === 'tool' && data && typeof data === 'object' && 'file' in data) {
+            target = `${agent.provider}/${agent.model} · ${data.file}`;
+          }
+        },
         checkCancelled: () => {
-          if (this.container.runBus.isCancelled(runId)) throw new RunCancelledError();
+          if (signal.aborted) throw new RunCancelledError();
         },
       });
+      signal.throwIfAborted();
       const { tokensIn, tokensOut, costUsd, grounding } = outcome;
 
       const keptFindings = outcome.review.findings;
@@ -300,7 +343,7 @@ export class ReviewRunExecutor {
     } catch (err) {
       // Failure/cancel: persist status + the error text + the log-so-far so the
       // run (and WHY it failed) is visible on the UI after a reload.
-      const cancelled = err instanceof RunCancelledError;
+      const cancelled = signal.aborted || err instanceof RunCancelledError;
       const status = cancelled ? 'cancelled' : 'failed';
       const msg = cancelled ? 'Cancelled by user' : (err as Error).message;
       runLog.error(cancelled ? 'Run cancelled by user' : `Run failed: ${msg}`);
@@ -319,7 +362,7 @@ export class ReviewRunExecutor {
         .saveRunTrace(runId, this.traceFromBuffer(runId, pull, agent, '0/0 passed', Date.now() - start))
         .catch(() => undefined);
       this.container.runBus.complete(runId);
-      throw err;
+      throw cancelled ? new RunCancelledError() : err;
     }
   }
 

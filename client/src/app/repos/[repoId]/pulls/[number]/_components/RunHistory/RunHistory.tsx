@@ -21,7 +21,9 @@ import { RunFindingsHoverCard } from "./RunFindingsHoverCard";
 
 type Outcome = { key: string; color: string; bg: string; icon: IconName };
 
-function outcomeOf(run: RunSummary): Outcome {
+function outcomeOf(run: RunSummary, queued = false): Outcome {
+  if (queued && run.status === "running")
+    return { key: "queuedBadge", color: "var(--text-muted)", bg: "var(--bg-hover)", icon: "Clock" };
   const status = run.status ?? "";
   if (status === "running")
     return { key: "running", color: "var(--accent)", bg: "var(--accent-bg)", icon: "RefreshCw" };
@@ -170,6 +172,7 @@ function SeverityFindings({
 
 export function RunHistory({
   runs,
+  queuedRunIds,
   commits = [],
   findingsByRun,
   repoFullName,
@@ -179,6 +182,7 @@ export function RunHistory({
   onDelete,
 }: {
   runs: RunSummary[];
+  queuedRunIds?: ReadonlySet<string>;
   commits?: PrCommit[];
   /** run_id → that run's full findings, already loaded via the reviews query
    *  (no per-hover fetch). Omitted / no entry → the chips render without the
@@ -241,7 +245,7 @@ export function RunHistory({
         }
 
         const r = item.run;
-        const o = outcomeOf(r);
+        const o = outcomeOf(r, queuedRunIds?.has(r.run_id));
         const settled = r.status === "done";
         return (
           <div key={`run:${r.run_id}`} style={rowStyle}>

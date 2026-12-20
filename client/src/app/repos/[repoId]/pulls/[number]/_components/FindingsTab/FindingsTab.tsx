@@ -9,10 +9,11 @@ import { s } from "./styles";
 import type { FindingRecord, ReviewRecord, RunSummary, PrCommit } from "@devdigest/shared";
 import type { UseMutationResult } from "@tanstack/react-query";
 
+import type { ActiveRun } from "../../../../../../../lib/hooks/reviews";
+
 interface FindingsTabProps {
   prId: string | null;
-  liveRunIds: string[];
-  reviewRunning: boolean;
+  activeRuns: ActiveRun[];
   lethalTrifecta: FindingRecord[];
   runs: ReviewRecord[];
   prRuns: RunSummary[] | undefined;
@@ -28,8 +29,7 @@ interface FindingsTabProps {
 
 export function FindingsTab({
   prId,
-  liveRunIds,
-  reviewRunning,
+  activeRuns,
   lethalTrifecta,
   runs,
   prRuns,
@@ -41,13 +41,10 @@ export function FindingsTab({
   onDelete,
   onRunDone,
 }: FindingsTabProps) {
+  const liveRunIds = activeRuns.map((run) => run.run_id);
   const handleCancelAll = useCallback(() => {
     liveRunIds.forEach((id) => cancelMutation.mutate(id));
   }, [liveRunIds, cancelMutation]);
-
-  const handleOpenFirstTrace = useCallback(() => {
-    if (liveRunIds[0]) onOpenTrace(liveRunIds[0]);
-  }, [liveRunIds, onOpenTrace]);
 
   const handleOpenTrace = useCallback(
     (id: string) => {
@@ -95,27 +92,19 @@ export function FindingsTab({
                   loading={cancelMutation.isPending}
                   onClick={handleCancelAll}
                 >
-                  Cancel
-                </Button>
-                <Button kind="ghost" size="sm" icon="FileText" onClick={handleOpenFirstTrace}>
-                  Open run trace
+                  {activeRuns.length > 1 ? "Cancel all" : "Cancel"}
                 </Button>
               </div>
             }
           >
             Live review
           </SectionLabel>
-          <RunStatus runIds={liveRunIds} onDone={onRunDone} />
-        </div>
-      )}
-
-      {reviewRunning && (
-        <div style={s.reviewInProgress}>
-          <Icon.RefreshCw size={16} style={{ color: "var(--accent)", animation: "ddspin 1s linear infinite" }} />
-          <span style={s.reviewInProgressText}>Review in progress…</span>
-          <span style={s.reviewInProgressSub}>
-            the agent is analyzing the diff — this can take a while on large PRs.
-          </span>
+          <RunStatus
+            runs={activeRuns}
+            onDone={onRunDone}
+            onTrace={onOpenTrace}
+            onCancel={activeRuns.length > 1 ? (id) => cancelMutation.mutate(id) : undefined}
+          />
         </div>
       )}
 
@@ -139,6 +128,7 @@ export function FindingsTab({
           </SectionLabel>
           <RunHistory
             runs={prRuns ?? []}
+            queuedRunIds={new Set(activeRuns.filter((run) => run.queued).map((run) => run.run_id))}
             commits={prCommits}
             findingsByRun={findingsByRun}
             repoFullName={repoFullName}
@@ -157,7 +147,7 @@ export function FindingsTab({
         Review runs
       </SectionLabel>
       {runs.length === 0 ? (
-        reviewRunning || liveRunIds.length > 0 ? null : (
+        liveRunIds.length > 0 ? null : (
           <EmptyState
             icon="Sparkles"
             title="No findings yet"

@@ -63,7 +63,8 @@ export class ReviewService {
 
   /** In-flight runs for a PR (server-side source of truth, survives reload). */
   async activeRuns(workspaceId: string, prId: string) {
-    return this.repo.activeRunsForPull(workspaceId, prId);
+    const runs = await this.repo.activeRunsForPull(workspaceId, prId);
+    return runs.map((run) => ({ ...run, queued: this.executor.isQueued(run.run_id) }));
   }
 
   /** All runs for a PR (any status), newest first — the run history (incl. failures). */
@@ -77,8 +78,7 @@ export class ReviewService {
   }
 
   /**
-   * Cancel an in-flight run. Signals a live runner to stop at its next
-   * checkpoint AND marks the DB row cancelled + completes the bus immediately —
+   * Cancel an in-flight run. Aborts the current model request and marks the DB row cancelled + completes the bus immediately —
    * so cancel also works for ORPHANED runs (whose background process died on a
    * server restart) where signalling alone would do nothing.
    */

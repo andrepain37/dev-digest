@@ -97,26 +97,42 @@ export class AnthropicProvider implements LLMProvider {
     let lastRaw = '';
 
     for (let attempt = 1; attempt <= maxRetries + 1; attempt++) {
-      const res = await withRetry(() =>
-        withTimeout(
-          this.client.messages.create({
-            model: req.model,
-            system: system || undefined,
-            messages,
-            max_tokens: req.maxTokens ?? DEFAULT_MAX_TOKENS,
-            temperature: req.temperature ?? 0,
-            tools: [
-              {
-                name: toolName,
-                description: `Return the result as ${req.schemaName}.`,
-                input_schema: jsonSchema.schema as Anthropic.Tool.InputSchema,
-              },
-            ],
-            tool_choice: { type: 'tool', name: toolName },
-          }),
+      if (attempt > 1) req.onProgress?.('retry');
+      const params: Anthropic.MessageCreateParamsNonStreaming = {
+        model: req.model,
+        system: system || undefined,
+        messages,
+        max_tokens: req.maxTokens ?? DEFAULT_MAX_TOKENS,
+        temperature: req.temperature ?? 0,
+        tools: [
+          {
+            name: toolName,
+            description: `Return the result as ${req.schemaName}.`,
+            input_schema: jsonSchema.schema as Anthropic.Tool.InputSchema,
+          },
+        ],
+        tool_choice: { type: 'tool', name: toolName },
+      };
+      let res: Anthropic.Message;
+      if (req.onProgress) {
+        const stream = this.client.messages.stream(params, { signal: req.signal });
+        let started = false;
+        stream.on('streamEvent', (event) => {
+          if (started || event.type !== 'content_block_delta') return;
+          const delta = event.delta;
+          if (('partial_json' in delta && delta.partial_json) || ('text' in delta && delta.text) ||
+              ('thinking' in delta && delta.thinking)) {
+            started = true;
+            req.onProgress?.('output');
+          }
+        });
+        res = await stream.finalMessage();
+      } else {
+        res = await withRetry(() => withTimeout(
+          this.client.messages.create(params, { signal: req.signal }),
           req.timeoutMs ?? DEFAULT_TIMEOUT,
-        ),
-      );
+        ));
+      }
       tokensIn += res.usage.input_tokens;
       tokensOut += res.usage.output_tokens;
 

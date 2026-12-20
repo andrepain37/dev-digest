@@ -49,7 +49,7 @@ export interface ReviewInput {
   /** The PR's unified diff (already parsed; hunks carry new-side line numbers). */
   diff: UnifiedDiff;
   /** Injected LLM provider (OpenRouter in CI, OpenAI/Anthropic in the studio). */
-  llm: LLMProvider;
+  llm: Pick<LLMProvider, 'completeStructured'>;
   /** 'auto' (default) picks single-pass unless the diff is large + multi-file. */
   strategy?: ReviewStrategy;
   /** Resolved skill bodies (NOT slugs). */

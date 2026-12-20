@@ -63,3 +63,16 @@ it('maps replies to the discussion root and uses the discussion id for writes', 
   expect(notes[1]).toMatchObject({id:43,line:2,in_reply_to_id:42});
   expect(await api.createReviewComment(repo,8,{inReplyTo:42,commitId:'head',path:'new.ts',line:2,body:'reply'})).toEqual(notes[1]);
 });
+
+it('rejects a stale diff revision even when the MR head matches the comment', async () => {
+  const stale = { ...mr, diff_refs: { ...refs, head_sha: 'previous' } };
+  const fetch = vi.fn(async (url: string, _init: RequestInit) =>
+    Response.json(url.includes('/diffs?') ? [change] : stale),
+  );
+  vi.stubGlobal('fetch', fetch);
+
+  await expect(api.createReviewComment(repo, 8, {
+    commitId: mr.sha, path: change.new_path, line: 2, body: 'ok',
+  })).rejects.toThrow(/Refresh/);
+  expect(fetch.mock.calls.some(([, init]) => init.method === 'POST')).toBe(false);
+});

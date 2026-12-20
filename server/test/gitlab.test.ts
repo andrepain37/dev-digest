@@ -76,3 +76,27 @@ it('rejects a stale diff revision even when the MR head matches the comment', as
   })).rejects.toThrow(/Refresh/);
   expect(fetch.mock.calls.some(([, init]) => init.method === 'POST')).toBe(false);
 });
+
+it.each(['x-total-pages', 'x-total'])('stops on a full last page using %s', async header => {
+  const pages: number[] = [];
+  vi.stubGlobal('fetch', async (url: string) => {
+    if (!url.includes('/diffs?')) return Response.json(mr);
+    const page = Number(new URL(url).searchParams.get('page'));
+    pages.push(page);
+    return Response.json(page <= 2 ? Array(100).fill(change) : [], {
+      headers: { [header]: header === 'x-total-pages' ? '2' : '200' },
+    });
+  });
+
+  expect(await api.reviewPatches(repo, 8, mr.sha)).toHaveLength(200);
+  expect(pages).toEqual([1, 2]);
+});
+
+it('continues after a full page without pagination metadata', async () => {
+  vi.stubGlobal('fetch', async (url: string) => {
+    if (!url.includes('/diffs?')) return Response.json(mr);
+    return Response.json(url.endsWith('page=1') ? Array(100).fill(change) : [change]);
+  });
+
+  expect(await api.reviewPatches(repo, 8, mr.sha)).toHaveLength(101);
+});

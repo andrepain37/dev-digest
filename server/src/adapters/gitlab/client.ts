@@ -81,8 +81,18 @@ export class GitLabClient implements GitProviderClient {
       const res = await this.request(path + '?per_page=100&page=' + page);
       const rows = await res.json() as T[];
       items.push(...rows);
-      if (!rows.length || res.headers.get('x-next-page') === '' ||
-          (!res.headers.has('x-next-page') && rows.length < 100)) return items;
+      const next = res.headers.get('x-next-page');
+      if (!rows.length || next === '') return items;
+      if (next !== null) continue;
+
+      // Without pagination metadata a full page may still have a successor.
+      const totalPages = Number(res.headers.get('x-total-pages'));
+      const total = Number(res.headers.get('x-total'));
+      if (totalPages > 0) {
+        if (page >= totalPages) return items;
+      } else if (total > 0) {
+        if (items.length >= total) return items;
+      } else if (rows.length < 100) return items;
     }
   }
 
